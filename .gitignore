@@ -1,0 +1,12 @@
+# 私人视频策划脚本，不推送到公开开源仓库
+VIDEO_SCRIPT_EP01.md
+
+# 系统与临时构建产物
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
+output/*.glb
+output/*.png
+output/*.tscn
+output/*.cs
