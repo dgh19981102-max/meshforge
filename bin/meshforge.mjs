@@ -14,7 +14,8 @@ import { VERSION } from '../src/version.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const EXAMPLES_DIR = path.join(ROOT, 'examples');
-const OUTPUT_DIR = path.join(ROOT, 'output');
+const IS_NPX_OR_PKG = /[\\/]node_modules[\\/]|[\\/]_npx[\\/]/.test(ROOT);
+const OUTPUT_DIR = IS_NPX_OR_PKG ? path.join(process.cwd(), 'output') : path.join(ROOT, 'output');
 
 // 输出路径安全：文件名只允许安全字符，且解析后必须仍在输出目录内（防止 asset("../../x") 路径穿越）
 function safeOutPath(outDir, fileName) {

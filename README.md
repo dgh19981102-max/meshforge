@@ -54,14 +54,28 @@
 
 ---
 
-## 🚀 10 秒上手
+## 🚀 10 秒上手（一行命令免 clone，零安装依赖）
 
 前置环境：**Node.js 20+**。运行引擎不需要 `npm install`，也不需要显卡驱动或 Blender。
 
+### 方式 A：免 clone，直接 `npx` 跑（推荐尝鲜）
+
 ```powershell
+# 启动本地 WebGL2 预览与热编辑工作台（浏览器打开 http://127.0.0.1:7860）
+npx -y github:dgh19981102-max/meshforge studio
+
+# 直接构建本地脚本，默认输出到当前目录的 ./output/
+npx -y github:dgh19981102-max/meshforge build my_asset.gf --all-lods
+```
+
+### 方式 B：克隆仓库（开发 / 跑测试 / 官方 glTF 校验）
+
+```powershell
+git clone https://github.com/dgh19981102-max/meshforge.git
+cd meshforge
+
 # 1. 启动本地 WebGL2 预览与热编辑工作台（仅监听 127.0.0.1）
 node bin/meshforge.mjs studio
-# 浏览器打开 http://127.0.0.1:7860
 
 # 2. 批量构建 7 套示例，导出 .glb / Godot .tscn / Unity .cs / 四视图 .png 并打印基准报告
 node bin/meshforge.mjs bench
@@ -81,7 +95,23 @@ npm install; npm run validate
 
 ---
 
-## 🤖 接入大模型 MCP（Claude Code / Cursor / Antigravity）
+## 🤖 接入大模型 MCP 与 Agent Skill（Claude Code / Cursor / Antigravity）
+
+**方式 A：免 clone 一行配置 MCP**（输出自动落在你的游戏项目目录中）：
+
+```json
+{
+  "mcpServers": {
+    "meshforge": {
+      "command": "npx",
+      "args": ["-y", "github:dgh19981102-max/meshforge", "mcp"],
+      "env": { "MESHFORGE_OUTPUT_ROOTS": "<允许写入的游戏项目目录>" }
+    }
+  }
+}
+```
+
+**方式 B：指向本地克隆目录**：
 
 ```json
 {
@@ -95,7 +125,8 @@ npm install; npm run validate
 }
 ```
 
-- 工具：`forge_presets`（材质、风格、语法速查、资源上限）与 `forge_build`（编译 → 四视图 → 体检 → 导出引擎包）。
+- **附带 Agent Skill**：仓库内置 [skills/meshforge/SKILL.md](skills/meshforge/SKILL.md)（含米制尺度表、大中小三层剪影构图规范、60/30/10 配色法、复合碰撞体与挂点坐标规则、四视图自查闭环），复制到你的 Agent `skills/` 目录即可显著提升模型首次出图质量。
+- 工具：`forge_presets`（材质、风格、物理体类型、语法速查、资源上限）与 `forge_build`（编译 → 四视图 → 体检 → 导出引擎包）。
 - 安全边界：构建在 worker 线程中执行，默认超时 30 s（`MESHFORGE_TIMEOUT_MS`）、内存上限 1 GB（`MESHFORGE_WORKER_MEM_MB`），支持 `notifications/cancelled`。只允许写入 `MESHFORGE_OUTPUT_ROOTS` 指定的目录，未配置时为 `<项目>/output`。
 - 资源上限：单部件 20 万面、单资产 60 万面、段数 ≤ 256、阵列 ≤ 512、细分 ≤ 3 级，超限会在编译期直接报错。
 

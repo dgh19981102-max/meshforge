@@ -13,6 +13,8 @@ import { VERSION } from './version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
+const IS_NPX_OR_PKG = /[\\/]node_modules[\\/]|[\\/]_npx[\\/]/.test(PROJECT_ROOT);
+const DEFAULT_OUTPUT_DIR = IS_NPX_OR_PKG ? path.join(process.cwd(), 'output') : path.join(PROJECT_ROOT, 'output');
 const WORKER_URL = new URL('./build-worker.mjs', import.meta.url);
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TIMEOUT_MS = Number(process.env.MESHFORGE_TIMEOUT_MS) || 30000;
@@ -20,7 +22,7 @@ const WORKER_MEM_MB = Number(process.env.MESHFORGE_WORKER_MEM_MB) || 1024;
 
 function outputRoots() {
   const env = process.env.MESHFORGE_OUTPUT_ROOTS;
-  const roots = env ? env.split(path.delimiter).filter(Boolean) : [path.join(PROJECT_ROOT, 'output')];
+  const roots = env ? env.split(path.delimiter).filter(Boolean) : [DEFAULT_OUTPUT_DIR];
   return roots.map(r => path.resolve(r));
 }
 

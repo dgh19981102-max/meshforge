@@ -6,6 +6,19 @@
   "bin": {
     "meshforge": "./bin/meshforge.mjs"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "examples/",
+    "skills/",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dgh19981102-max/meshforge.git"
+  },
+  "homepage": "https://dgh19981102-max.github.io/meshforge/",
   "scripts": {
     "studio": "node bin/meshforge.mjs studio",
     "bench": "node bin/meshforge.mjs bench",
