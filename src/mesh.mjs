@@ -131,6 +131,25 @@ export class Mesh {
     return this;
   }
 
+  // 有向体积（散度定理）：封闭网格绕序朝外时为正，朝内时为负
+  signedVolume() {
+    let vol = 0;
+    const P = this.positions, I = this.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = P[I[t]], b = P[I[t + 1]], c = P[I[t + 2]];
+      vol += a[0] * (b[1] * c[2] - b[2] * c[1])
+        - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    }
+    return vol / 6;
+  }
+
+  // 仅用于封闭网格：若整体绕序朝内则统一翻转为朝外（glTF 正面 = 逆时针）
+  ensureOutward() {
+    if (this.signedVolume() < 0) this.flipWinding();
+    return this;
+  }
+
   // 镜像复制并合并（游戏对称建模核心，如护甲/护手/机翼）
   mirror(axis = 'x') {
     const copy = this.clone();
@@ -167,6 +186,7 @@ export class Mesh {
     this.positions = [];
     this.normals = [];
     this.uvs = [];
+    this.colors = [];
     this.indices = [];
     for (let i = 0; i < n; i++) {
       const deg = (360 / n) * i;
@@ -247,6 +267,7 @@ export class Mesh {
     this.positions = res.positions;
     this.normals = res.normals;
     this.uvs = res.uvs;
+    this.colors = res.colors;
     this.indices = res.indices;
     return this;
   }
@@ -780,7 +801,8 @@ export function createLathe(profile, segments = 18) {
       const b = a + 1;
       const c = a + stride;
       const d = c + 1;
-      mesh.addQuad(a, b, d, c);
+      // 朝外绕序（轮廓 y 递增时）：(轴向, 环向) 叉积指向径向外侧
+      mesh.addQuad(a, c, d, b);
     }
   }
   // 如果首尾半径大于 0，自动封口确保流形
@@ -793,6 +815,8 @@ export function createLathe(profile, segments = 18) {
     const tc = mesh.addVertex([0, profile[rows - 1][1], 0], [0, 1, 0], [0.5, 0.5]);
     for (let i = 0; i < seg; i++) mesh.addTri(tc, topOff + i + 1, topOff + i);
   }
+  // 轮廓可能自上而下书写：车削体必然封闭，用有向体积统一校正为朝外
+  mesh.ensureOutward();
   mesh.recomputeNormals(40);
   return mesh;
 }

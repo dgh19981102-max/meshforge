@@ -244,8 +244,8 @@ export function createSweep(MeshClass, controlPoints, radiusSpec = 0.05, radialS
   for (let i = 0; i < M - 1; i++) {
     const r0 = ringStarts[i], r1 = ringStarts[i + 1];
     for (let j = 0; j < seg; j++) {
-      // 正确朝外绕序
-      mesh.addQuad(r0 + j, r1 + j, r1 + j + 1, r0 + j + 1);
+      // 朝外绕序：B = T×N，环向 j 递增绕 T 逆时针旋转，(环向, 轴向) 叉积 = B×T = +N（朝外）
+      mesh.addQuad(r0 + j, r0 + j + 1, r1 + j + 1, r1 + j);
     }
   }
 
@@ -256,6 +256,8 @@ export function createSweep(MeshClass, controlPoints, radiusSpec = 0.05, radialS
     const ec = mesh.addVertex(spine[M - 1], tangents[M - 1], [0.5, 0.5]);
     const lastR = ringStarts[M - 1];
     for (let j = 0; j < seg; j++) mesh.addTri(ec, lastR + j, lastR + j + 1);
+    // 封闭体再用有向体积兜底校验一次，保证整体朝外
+    mesh.ensureOutward();
   }
 
   mesh.recomputeNormals(55);

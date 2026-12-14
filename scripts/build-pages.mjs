@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileGamePipe } from '../src/dsl.mjs';
 import { MATERIAL_PRESETS } from '../src/pbr.mjs';
+import { socketsWithWorldPos } from '../src/studio.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -31,7 +32,7 @@ const order = [
   { id: 'cyber_helmet_hd.gf', label: '🪖 次世代科幻头盔 (S级·细分曲面+3D软管)' },
   { id: 'arcane_dragon_staff.gf', label: '🐉 盘绕魔龙法杖 (3D样条双龙角+动画)' },
   { id: 'dungeon_gatehouse.gf', label: '🏰 地牢城门套件 (S级·CSG挖洞+3盒可穿行碰撞)' },
-  { id: 'indie_knight.gf', label: '🛡️ 卡通描边勇者骑士 (4套状态机动作)' },
+  { id: 'indie_knight.gf', label: '🛡️ 卡通描边勇者骑士 (4 个动画片段)' },
   { id: 'cyber_rifle.gf', label: '🔫 赛博脉冲步枪 (硬表面+合批-60%)' },
   { id: 'mech_drone.gf', label: '🤖 科幻机甲哨兵 (骨骼层级+悬浮动画)' },
   { id: 'runic_greatsword.gf', label: '⚔️ 符文重剑 (轮廓拉伸倒角+刀光挂点)' },
@@ -51,11 +52,11 @@ for (const item of order) {
     code,
     name: asset.name,
     style: asset.style,
-    stats: { ...asset.stats, rssMB: 45.3 },
+    stats: { ...asset.stats, rssMB: Number((process.memoryUsage().rss / 1048576).toFixed(1)) },
     lint: asset.lint,
     collider: asset.collider,
     colliders: asset.colliders && asset.colliders.length > 0 ? asset.colliders : [asset.collider],
-    sockets: asset.sockets,
+    sockets: socketsWithWorldPos(asset),
     bones: asset.bones,
     animations: asset.animations,
     parts: asset.parts.map(p => {
@@ -128,7 +129,7 @@ const html = `<!DOCTYPE html>
   <div class="brand">
     <span>⚡ MeshForge v3</span>
     <span class="badge">AI 原生轻量游戏建模引擎</span>
-    <span class="badge badge-g">174 KB 零依赖 · 45 MB 运存</span>
+    <span class="badge badge-g">零运行时依赖 · 纯 Node.js</span>
   </div>
   <div class="toolbar">
     <select id="presetSelect"></select>
@@ -147,7 +148,7 @@ const html = `<!DOCTYPE html>
     <canvas id="glCanvas"></canvas>
     <div class="hud" id="hud">正在加载预编译 3D 资产...</div>
     <div class="lint" id="lint"></div>
-    <div class="anim-bar" id="animBar"><span style="color:#94a3b8">🎬 状态机动作：</span><div id="clips" style="display:flex;gap:5px;"></div></div>
+    <div class="anim-bar" id="animBar"><span style="color:#94a3b8">🎬 动画片段：</span><div id="clips" style="display:flex;gap:5px;"></div></div>
     <div class="ctrls">
       <button data-mode="0" class="mbtn active">实机渲染</button>
       <button data-mode="1" class="mbtn">拓扑线框</button>
@@ -266,7 +267,7 @@ function loadScene(id){
   const c=cur.collider; ctr=[...c.center]; const md=Math.max(0.5,c.size[0],c.size[1],c.size[2]); dist=md*2.05;
   const gv=[]; const gy=Math.min(0,c.min[1]); for(let i=-10;i<=10;i++){ gv.push(i*0.5,gy,-5,i*0.5,gy,5,-5,gy,i*0.5,5,gy,i*0.5); } gGrid=mkLine(gv);
   const cv=[]; for(const bx of cur.colliders){ const [x0,y0,z0]=bx.min,[x1,y1,z1]=bx.max; cv.push(x0,y0,z0,x1,y0,z0,x1,y0,z0,x1,y0,z1,x1,y0,z1,x0,y0,z1,x0,y0,z1,x0,y0,z0,x0,y1,z0,x1,y1,z0,x1,y1,z0,x1,y1,z1,x1,y1,z1,x0,y1,z1,x0,y1,z1,x0,y1,z0,x0,y0,z0,x0,y1,z0,x1,y0,z0,x1,y1,z0,x1,y0,z1,x1,y1,z1,x0,y0,z1,x0,y1,z1); } gCol=mkLine(cv);
-  const sv=[], ss=Math.max(0.06,md*0.045); for(const s of cur.sockets){ const [x,y,z]=s.pos; sv.push(x-ss,y,z,x+ss,y,z,x,y-ss,z,x,y+ss,z,x,y,z-ss,x,y,z+ss); } gSock=mkLine(sv);
+  const sv=[], ss=Math.max(0.06,md*0.045); for(const s of cur.sockets){ const [x,y,z]=s.worldPos||s.pos; sv.push(x-ss,y,z,x+ss,y,z,x,y-ss,z,x,y+ss,z,x,y,z-ss,x,y,z+ss); } gSock=mkLine(sv);
 
   const cls=cur.stats.animationClips||[], ab=document.getElementById('animBar'), cb=document.getElementById('clips');
   if(cls.length){ clip=cls[0]; ab.style.display='flex'; cb.innerHTML=cls.map(x=>\`<button class="cbtn \${x===clip?'active':''}" data-c="\${x}">\${x}</button>\`).join(''); cb.querySelectorAll('.cbtn').forEach(b=>b.onclick=()=>{ clip=b.dataset.c; cb.querySelectorAll('.cbtn').forEach(x=>x.classList.remove('active')); b.classList.add('active'); }); }
@@ -309,7 +310,7 @@ function tick(ms){
     const getB=n=>{ if(!n||!bdef.has(n)) return mId(); if(bm.has(n)) return bm.get(n); const b=bdef.get(n), lc=animMat(b.name,b.pos||[0,0,0],ts), wd=b.parent?mMul(getB(b.parent),lc):lc; bm.set(n,wd); return wd; };
     for(const p of gpuParts){
       const l=p.glods[Math.min(lod,p.glods.length-1)]; if(!l) continue;
-      if(p.isOutline){ if(mode!==0) continue; gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); } else gl.disable(gl.CULL_FACE);
+      if(p.isOutline && mode!==0) continue; gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
       const md=p.parent?mMul(getB(p.parent),animMat(p.name,p.pivot||[0,0,0],ts)):animMat(p.name,p.pivot||[0,0,0],ts);
       gl.uniformMatrix4fv(L.uModel,false,md); gl.uniform3fv(L.uBase,p.matProps.baseColor); gl.uniform3fv(L.uAcc,p.matProps.accentColor); gl.uniform3fv(L.uEm,p.matProps.emissive);
       gl.uniform1f(L.uMet,p.matProps.metallic); gl.uniform1f(L.uRgh,p.matProps.roughness); gl.uniform1i(L.uPat,p.pat); gl.uniform1i(L.uSty,sid); gl.uniform1i(L.uOut,p.isOutline?1:0); gl.uniform1i(L.uMode,mode); gl.uniform1i(L.uWire,0);

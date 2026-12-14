@@ -3,6 +3,8 @@
 // 引擎挂点 (SOCKET_*)、骨骼层级、标准关键帧动画、指定 LOD 级别导出
 import { bakePBRTextures } from './pbr.mjs';
 import { eulerToQuat } from './math.mjs';
+import { quatMul } from './scene.mjs';
+import { VERSION } from './version.mjs';
 
 function pad4(buf, padByte = 0) {
   const rem = buf.length % 4;
@@ -79,41 +81,60 @@ export function exportGLB(asset, options = {}) {
   // 1. 打包所有用到的 PBR 材质与内嵌 PNG 贴图
   const matNameToIndex = new Map();
   const samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }];
+  const extensionsUsed = new Set();
 
   function ensureMaterial(matName) {
     if (matNameToIndex.has(matName)) return matNameToIndex.get(matName);
     const baked = bakePBRTextures(matName, asset.texSize || 128);
     const preset = baked.preset;
-    const matDef = {
-      name: matName,
-      pbrMetallicRoughness: {
-        baseColorFactor: [1, 1, 1, 1],
-        metallicFactor: 1.0,
-        roughnessFactor: 1.0,
-      },
-      doubleSided: false,
-    };
+    let matDef;
 
-    if (embedTextures) {
-      const addPngTex = (pngBuf) => {
-        const bvIdx = pushBin(pngBuf);
-        const imgIdx = images.length;
-        images.push({ bufferView: bvIdx, mimeType: 'image/png' });
-        const texIdx = textures.length;
-        textures.push({ sampler: 0, source: imgIdx });
-        return texIdx;
+    if (matName === 'cel_outline') {
+      // 描边壳必须不受光：用 KHR_materials_unlit，引擎里不会出现高光和明暗变化
+      matDef = {
+        name: matName,
+        pbrMetallicRoughness: {
+          baseColorFactor: [...preset.baseColor, 1],
+          metallicFactor: 0,
+          roughnessFactor: 1,
+        },
+        doubleSided: false,
+        extensions: { KHR_materials_unlit: {} },
       };
-      matDef.pbrMetallicRoughness.baseColorTexture = { index: addPngTex(baked.albedoPNG) };
-      matDef.pbrMetallicRoughness.metallicRoughnessTexture = { index: addPngTex(baked.mrPNG) };
-      matDef.normalTexture = { index: addPngTex(baked.normalPNG), scale: 1.0 };
+      extensionsUsed.add('KHR_materials_unlit');
     } else {
-      matDef.pbrMetallicRoughness.baseColorFactor = [...preset.baseColor, 1];
-      matDef.pbrMetallicRoughness.metallicFactor = preset.metallic;
-      matDef.pbrMetallicRoughness.roughnessFactor = preset.roughness;
-    }
+      matDef = {
+        name: matName,
+        pbrMetallicRoughness: {
+          baseColorFactor: [1, 1, 1, 1],
+          metallicFactor: 1.0,
+          roughnessFactor: 1.0,
+        },
+        doubleSided: false,
+      };
 
-    if (preset.emissive && (preset.emissive[0] > 0 || preset.emissive[1] > 0 || preset.emissive[2] > 0)) {
-      matDef.emissiveFactor = [...preset.emissive];
+      if (embedTextures) {
+        const addPngTex = (pngBuf) => {
+          const bvIdx = pushBin(pngBuf);
+          const imgIdx = images.length;
+          images.push({ bufferView: bvIdx, mimeType: 'image/png' });
+          const texIdx = textures.length;
+          textures.push({ sampler: 0, source: imgIdx });
+          return texIdx;
+        };
+        // 注意：albedo 贴图已按 sRGB 编码，与 baseColorFactor（线性）口径一致
+        matDef.pbrMetallicRoughness.baseColorTexture = { index: addPngTex(baked.albedoPNG) };
+        matDef.pbrMetallicRoughness.metallicRoughnessTexture = { index: addPngTex(baked.mrPNG) };
+        matDef.normalTexture = { index: addPngTex(baked.normalPNG), scale: 1.0 };
+      } else {
+        matDef.pbrMetallicRoughness.baseColorFactor = [...preset.baseColor, 1];
+        matDef.pbrMetallicRoughness.metallicFactor = preset.metallic;
+        matDef.pbrMetallicRoughness.roughnessFactor = preset.roughness;
+      }
+
+      if (preset.emissive && (preset.emissive[0] > 0 || preset.emissive[1] > 0 || preset.emissive[2] > 0)) {
+        matDef.emissiveFactor = [...preset.emissive];
+      }
     }
 
     const idx = materials.length;
@@ -152,7 +173,8 @@ export function exportGLB(asset, options = {}) {
     nodes[parentIdx].children.push(idx);
   }
 
-  // 3. 打包部件网格节点
+  // 3. 打包部件网格节点（先建全部节点再连父子，支持任意声明顺序）
+  const partLinks = [];
   for (const part of asset.parts) {
     const m = part.lodMeshes[Math.min(lodIndex, part.lodMeshes.length - 1)];
     if (!m || m.triangleCount === 0) continue;
@@ -164,9 +186,13 @@ export function exportGLB(asset, options = {}) {
     const colArr = new Float32Array(vCount * 3);
 
     for (let i = 0; i < vCount; i++) {
-      posArr[i * 3] = m.positions[i][0];
-      posArr[i * 3 + 1] = m.positions[i][1];
-      posArr[i * 3 + 2] = m.positions[i][2];
+      const p = m.positions[i];
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) {
+        throw new Error(`部件 "${part.name}" 含非有限顶点坐标，拒绝导出损坏的 GLB`);
+      }
+      posArr[i * 3] = p[0];
+      posArr[i * 3 + 1] = p[1];
+      posArr[i * 3 + 2] = p[2];
       const n = m.normals[i] || [0, 1, 0];
       normArr[i * 3] = n[0];
       normArr[i * 3 + 1] = n[1];
@@ -185,8 +211,13 @@ export function exportGLB(asset, options = {}) {
 
     const posAcc = pushAccessor(posArr, 'VEC3', 5126, 34962, true);
     const normAcc = pushAccessor(normArr, 'VEC3', 5126, 34962, false);
-    const uvAcc = pushAccessor(uvArr, 'VEC2', 5126, 34962, false);
-    const colAcc = pushAccessor(colArr, 'VEC3', 5126, 34962, false);
+    // 描边壳是 unlit 纯色材质：不写 UV 与顶点色（省体积，也避免 UNUSED_OBJECT）
+    const isOutlineMat = m.material === 'cel_outline';
+    const attributes = { POSITION: posAcc, NORMAL: normAcc };
+    if (!isOutlineMat) {
+      attributes.TEXCOORD_0 = pushAccessor(uvArr, 'VEC2', 5126, 34962, false);
+      attributes.COLOR_0 = pushAccessor(colArr, 'VEC3', 5126, 34962, false);
+    }
     const idxAcc = pushAccessor(idxArr, 'SCALAR', useUint32 ? 5125 : 5123, 34963, false);
 
     const matIdx = ensureMaterial(m.material);
@@ -194,12 +225,7 @@ export function exportGLB(asset, options = {}) {
     meshes.push({
       name: part.name,
       primitives: [{
-        attributes: {
-          POSITION: posAcc,
-          NORMAL: normAcc,
-          TEXCOORD_0: uvAcc,
-          COLOR_0: colAcc,
-        },
+        attributes,
         indices: idxAcc,
         material: matIdx,
       }],
@@ -212,8 +238,10 @@ export function exportGLB(asset, options = {}) {
     }
     nodes.push(node);
     nodeNameToIndex.set(part.name, nodeIdx);
-
-    const parentIdx = (part.parent && nodeNameToIndex.has(part.parent)) ? nodeNameToIndex.get(part.parent) : rootIdx;
+    partLinks.push([nodeIdx, part.parent]);
+  }
+  for (const [nodeIdx, parentName] of partLinks) {
+    const parentIdx = (parentName && nodeNameToIndex.has(parentName)) ? nodeNameToIndex.get(parentName) : rootIdx;
     if (!nodes[parentIdx].children) nodes[parentIdx].children = [];
     nodes[parentIdx].children.push(nodeIdx);
   }
@@ -241,89 +269,107 @@ export function exportGLB(asset, options = {}) {
   }
 
   // 5. 打包标准 glTF 2.0 关键帧动画
+  //    - 同一节点同一路径（translation / rotation）的多条轨道合并为一个通道（避免 ANIMATION_DUPLICATE_TARGETS）
+  //    - 按整个片段时长采样（各轨周期已在编译期规划为片段时长的整除值），引擎内无缝循环
+  //    - 旋转动画叠加在骨骼静止姿态之上，而不是覆盖它
   if (asset.animations.length > 0) {
     const byName = new Map();
     for (const a of asset.animations) {
       if (!byName.has(a.name)) byName.set(a.name, []);
       byName.get(a.name).push(a);
     }
+    const restRot = new Map(asset.bones.map(b => [b.name, b.rot || [0, 0, 0]]));
 
     for (const [animName, tracks] of byName.entries()) {
       const channels = [];
       const animSamplers = [];
+      const clipInfo = (asset.animClips || []).find(c => c.name === animName);
+      const D = clipInfo ? clipInfo.duration : Math.max(...tracks.map(t => t.period));
 
+      const groups = new Map();
       for (const tr of tracks) {
-        const targetIdx = nodeNameToIndex.get(tr.target);
-        if (targetIdx === undefined) continue;
-        const baseNode = nodes[targetIdx];
-        const basePos = baseNode.translation ? [...baseNode.translation] : [0, 0, 0];
+        const kind = tr.prop.startsWith('pos_') ? 'translation' : 'rotation';
+        const key = `${tr.target}|${kind}`;
+        if (!groups.has(key)) groups.set(key, { target: tr.target, kind, tracks: [] });
+        groups.get(key).tracks.push(tr);
+      }
 
-        const steps = 24;
+      for (const g of groups.values()) {
+        const targetIdx = nodeNameToIndex.get(g.target);
+        if (targetIdx === undefined) {
+          throw new Error(`动画 "${animName}" 的目标节点 "${g.target}" 未导出（可能是空网格部件）`);
+        }
+        const minP = Math.min(...g.tracks.map(t => t.period));
+        const steps = Math.min(720, Math.max(24, Math.ceil((D / minP) * 24)));
         const times = new Float32Array(steps + 1);
-        for (let i = 0; i <= steps; i++) times[i] = (i / steps) * tr.period;
+        for (let i = 0; i <= steps; i++) times[i] = (i / steps) * D;
         const timeAcc = pushAccessor(times, 'SCALAR', 5126, undefined, true);
 
+        const wave = (tr, t) => Math.sin((t / tr.period) * Math.PI * 2 + tr.phase);
         let valAcc;
-        let path;
-        if (tr.prop.startsWith('pos_')) {
-          path = 'translation';
+        if (g.kind === 'translation') {
+          const baseNode = nodes[targetIdx];
+          const basePos = baseNode.translation ? [...baseNode.translation] : [0, 0, 0];
           const vals = new Float32Array((steps + 1) * 3);
-          const k = tr.prop === 'pos_x' ? 0 : tr.prop === 'pos_z' ? 2 : 1;
           for (let i = 0; i <= steps; i++) {
+            const t = times[i];
             const p = [...basePos];
-            const theta = (i / steps) * Math.PI * 2 + tr.phase;
-            p[k] += Math.sin(theta) * tr.amp;
-            vals[i * 3] = p[0];
-            vals[i * 3 + 1] = p[1];
-            vals[i * 3 + 2] = p[2];
+            for (const tr of g.tracks) {
+              const k = tr.prop === 'pos_x' ? 0 : tr.prop === 'pos_z' ? 2 : 1;
+              p[k] += (tr.offset || 0) + wave(tr, t) * tr.amp;
+            }
+            vals.set(p, i * 3);
           }
           valAcc = pushAccessor(vals, 'VEC3', 5126, undefined, false);
         } else {
-          path = 'rotation';
+          const rr = restRot.get(g.target) || [0, 0, 0];
+          const qRest = eulerToQuat(rr[0], rr[1], rr[2]);
           const vals = new Float32Array((steps + 1) * 4);
-          const isSpin = Math.abs(tr.amp) >= 359;
-          const off = tr.offset || 0;
+          let prev = null;
           for (let i = 0; i <= steps; i++) {
-            const t = i / steps;
-            const deg = isSpin
-              ? off + t * tr.amp
-              : off + Math.sin(t * Math.PI * 2 + tr.phase) * tr.amp;
-            const q = tr.prop === 'rot_x'
-              ? eulerToQuat(deg, 0, 0)
-              : tr.prop === 'rot_z'
-                ? eulerToQuat(0, 0, deg)
-                : eulerToQuat(0, deg, 0);
-            vals[i * 4] = q[0];
-            vals[i * 4 + 1] = q[1];
-            vals[i * 4 + 2] = q[2];
-            vals[i * 4 + 3] = q[3];
+            const t = times[i];
+            const ang = [0, 0, 0];
+            for (const tr of g.tracks) {
+              const k = tr.prop === 'rot_x' ? 0 : tr.prop === 'rot_z' ? 2 : 1;
+              const isSpin = Math.abs(tr.amp) >= 359;
+              ang[k] += (tr.offset || 0) + (isSpin ? (t / tr.period) * tr.amp : wave(tr, t) * tr.amp);
+            }
+            let q = quatMul(qRest, eulerToQuat(ang[0], ang[1], ang[2]));
+            // 保持四元数半球连续，避免插值走远路
+            if (prev && (q[0] * prev[0] + q[1] * prev[1] + q[2] * prev[2] + q[3] * prev[3]) < 0) {
+              q = [-q[0], -q[1], -q[2], -q[3]];
+            }
+            prev = q;
+            vals.set(q, i * 4);
           }
           valAcc = pushAccessor(vals, 'VEC4', 5126, undefined, false);
         }
 
         const samplerIdx = animSamplers.length;
         animSamplers.push({ input: timeAcc, output: valAcc, interpolation: 'LINEAR' });
-        channels.push({ sampler: samplerIdx, target: { node: targetIdx, path } });
+        channels.push({ sampler: samplerIdx, target: { node: targetIdx, path: g.kind } });
       }
 
       if (channels.length > 0) {
-        animations.push({ name: animName, samplers: animSamplers, channels });
+        animations.push({ name: animName, samplers: animSamplers, channels, extras: { loop: true, duration: D } });
       }
     }
   }
 
   // 6. 组装 glTF JSON 与 BIN
   const gltf = {
-    asset: { version: '2.0', generator: 'MeshForge v1.0 (Zero-Dep AI Game Engine)' },
+    asset: { version: '2.0', generator: `MeshForge ${VERSION}` },
     scene: 0,
     scenes: [{ name: asset.name, nodes: [rootIdx] }],
     nodes,
-    meshes,
-    materials,
     accessors,
     bufferViews,
     buffers: [{ byteLength: binOffset }],
   };
+  // glTF 严格校验：顶层数组不允许为空
+  if (meshes.length > 0) gltf.meshes = meshes;
+  if (materials.length > 0) gltf.materials = materials;
+  if (extensionsUsed.size > 0) gltf.extensionsUsed = [...extensionsUsed];
   if (images.length > 0) {
     gltf.images = images;
     gltf.textures = textures;

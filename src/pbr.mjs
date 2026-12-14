@@ -358,6 +358,13 @@ function samplePattern(pattern, u, v, seed) {
 // 缓存已烘焙的 PBR 贴图，避免重复计算
 const textureCache = new Map();
 
+// 预设颜色是线性空间（与 glTF baseColorFactor 口径一致），而 baseColorTexture 按规范是 sRGB 编码，
+// 写贴图前必须做线性 → sRGB 转换，否则引擎解码后会暗约 4 倍，且与纯因子材质亮度对不上
+export function linearToSrgb(c) {
+  const x = clamp(c, 0, 1);
+  return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+}
+
 export function bakePBRTextures(matName, size = 128) {
   const key = `${matName}_${size}`;
   if (textureCache.has(key)) return textureCache.get(key);
@@ -379,9 +386,9 @@ export function bakePBRTextures(matName, size = 128) {
       const r = clamp(lerp(preset.baseColor[0], preset.accentColor[0], wear), 0, 1);
       const g = clamp(lerp(preset.baseColor[1], preset.accentColor[1], wear), 0, 1);
       const b = clamp(lerp(preset.baseColor[2], preset.accentColor[2], wear), 0, 1);
-      albedo[idx] = Math.round(r * 255);
-      albedo[idx + 1] = Math.round(g * 255);
-      albedo[idx + 2] = Math.round(b * 255);
+      albedo[idx] = Math.round(linearToSrgb(r) * 255);
+      albedo[idx + 1] = Math.round(linearToSrgb(g) * 255);
+      albedo[idx + 2] = Math.round(linearToSrgb(b) * 255);
       albedo[idx + 3] = 255;
 
       // 粗糙度微扰：凸起处略光滑，凹缝处更粗糙
@@ -394,7 +401,8 @@ export function bakePBRTextures(matName, size = 128) {
     }
   }
 
-  // Sobel 算子从高度场计算切线空间法线贴图
+  // 中心差分从高度场计算切线空间法线贴图（glTF 约定：OpenGL 风格，+X 向右、+Y 向图像上方）
+  // 图像行号 y 向下增长，故「向上」的高度梯度 = -(h[y+1] - h[y-1])，法线 Y 分量 = -∂h/∂up = +dy
   const strength = preset.bumpStrength;
   for (let y = 0; y < size; y++) {
     const ym = (y - 1 + size) % size;
@@ -404,7 +412,7 @@ export function bakePBRTextures(matName, size = 128) {
       const xp = (x + 1) % size;
       const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
       const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
-      let nx = -dx, ny = -dy, nz = 1.0;
+      let nx = -dx, ny = dy, nz = 1.0;
       const l = Math.hypot(nx, ny, nz);
       nx /= l; ny /= l; nz /= l;
       const idx = (y * size + x) * 4;

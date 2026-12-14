@@ -1,6 +1,6 @@
 # 盘绕魔龙奥术法杖 — MeshForge v3 精细曲面与 3D 样条旗舰示范
 # 展示：3D 样条变截面盘绕魔龙双角(sweep)、螺旋护爪、悬浮自转奥术结晶动画、自动曲率磨损AO
-asset("arcane_dragon_staff", tex=128, lods=[1.0, 0.50, 0.25], style="lowpoly_fantasy", ground=true, platform="pc_indie")
+asset("arcane_dragon_staff", tex=128, lods=[1.0, 0.50, 0.25], style="lowpoly_fantasy", ground=true, platform="pc_indie", body="rigid")
 
 # 1. 精密旋转成型金属杖尾 + 橡木法杖主干 + 皮革防滑缠柄
 staff_tip_bot = lathe([

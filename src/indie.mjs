@@ -46,16 +46,43 @@ export const PLATFORM_BUDGETS = {
   pc_indie: { label: 'PC 独立游戏',   maxTris: 8000, maxDrawCalls: 8, maxBones: 64 },
 };
 
+// 引擎物理体类型：static=场景静态物 / rigid=可拾取或可推动的刚体 / area=触发区 /
+// character=角色控制器 / none=只要模型不要物理
+export const BODY_TYPES = ['static', 'rigid', 'area', 'character', 'none'];
+
+// ===== 代码生成安全转义 =====
+// C# 逐字字符串 @"..."：只需把 " 变成 ""
+function csVerbatim(s) {
+  return '@"' + String(s).replace(/"/g, '""') + '"';
+}
+// Godot 节点名与 res:// 文件名：只保留安全字符
+function safeNodeName(s) {
+  return String(s).replace(/[^A-Za-z0-9_-]/g, '_') || 'node';
+}
+function safeFileName(s) {
+  return String(s).replace(/[^A-Za-z0-9_.-]/g, '_').replace(/\.\.+/g, '_');
+}
+// 数值输出：去掉 -0，固定 4 位小数
+function fmt(v) {
+  const n = Number(v.toFixed(4));
+  return String(Object.is(n, -0) ? 0 : n);
+}
+
 /**
  * 静态按材质自动合批：将无骨骼/无动画的静态部件按材质合并，大幅压低 DrawCall
  */
 export function batchStaticParts(asset) {
   const animatedTargets = new Set(asset.animations.map(a => a.target));
+  // 被挂点或其他部件引用为父节点的部件不能合批，否则层级引用会断掉
+  const referenced = new Set([
+    ...asset.sockets.map(s => s.parent),
+    ...asset.parts.map(p => p.parent),
+  ].filter(Boolean));
   const dynamicParts = [];
   const staticGroups = new Map(); // material -> part[]
 
   for (const p of asset.parts) {
-    const isDynamic = Boolean(p.parent) || animatedTargets.has(p.name) || p.keepSeparate;
+    const isDynamic = Boolean(p.parent) || animatedTargets.has(p.name) || referenced.has(p.name) || p.keepSeparate;
     if (isDynamic) {
       dynamicParts.push(p);
     } else {
@@ -142,30 +169,34 @@ export function lintGameAsset(asset) {
   const maxTris = asset.budget?.maxTris ?? preset.maxTris;
   const maxDC = asset.budget?.maxDrawCalls ?? preset.maxDrawCalls;
 
-  const lod0Tris = asset.stats.lodTriangles[0] || 0;
-  const lod2Tris = asset.stats.lodTriangles[2] ?? lod0Tris;
+  const lod0Tris = asset.stats.trianglesExported ?? asset.stats.lodTriangles[0] ?? 0;
+  const lod0Base = asset.stats.lodTriangles[0] || 0;
+  const lod2Tris = asset.stats.lodTriangles[2] ?? lod0Base;
   const rawDC = asset.stats.drawCallsBeforeBatch ?? asset.parts.length;
-  const optDC = asset.stats.drawCallsAfterBatch ?? asset.parts.length;
+  const optDC = asset.stats.drawCallsExported ?? asset.stats.drawCallsAfterBatch ?? asset.parts.length;
+  const outlineDC = asset.stats.outlineDrawCalls || 0;
   const minY = asset.collider?.min?.[1] ?? 0;
 
   const checks = [];
   let score = 100;
 
-  // 1. 面数预算检查
+  // 1. 面数预算检查（按真实导出口径，含描边壳）
+  const outlineNote = lod0Tris > lod0Base ? `（含描边壳 ${lod0Tris - lod0Base} 面）` : '';
   if (lod0Tris <= maxTris) {
-    checks.push({ level: 'pass', title: '面数预算', detail: `LOD0=${lod0Tris} 面 <= ${preset.label}上限 ${maxTris} 面` });
+    checks.push({ level: 'pass', title: '面数预算', detail: `LOD0=${lod0Tris} 面${outlineNote} <= ${preset.label}上限 ${maxTris} 面` });
   } else {
     score -= 20;
-    checks.push({ level: 'warn', title: '面数超标', detail: `LOD0=${lod0Tris} 面超过 ${preset.label}建议上限 ${maxTris} 面，建议减段数或启用 LOD1` });
+    checks.push({ level: 'warn', title: '面数超标', detail: `LOD0=${lod0Tris} 面${outlineNote}超过 ${preset.label}建议上限 ${maxTris} 面，建议减段数或启用 LOD1` });
   }
 
-  // 2. DrawCall 合批检查
+  // 2. DrawCall 检查（按真实导出网格数，含描边壳）
+  const dcNote = outlineDC > 0 ? `（其中描边壳 ${outlineDC} 个）` : '';
   if (optDC <= maxDC) {
-    const saved = rawDC > optDC ? `（已自动合批：${rawDC} → ${optDC}，省 ${Math.round((1 - optDC / rawDC) * 100)}%）` : '';
-    checks.push({ level: 'pass', title: 'DrawCall 合批', detail: `当前 ${optDC} 次 <= 目标 ${maxDC} 次 ${saved}` });
+    const saved = rawDC > (asset.stats.drawCallsAfterBatch ?? rawDC) ? `（已自动合批：${rawDC} → ${asset.stats.drawCallsAfterBatch}）` : '';
+    checks.push({ level: 'pass', title: 'DrawCall 合批', detail: `当前 ${optDC} 次${dcNote} <= 目标 ${maxDC} 次 ${saved}` });
   } else {
     score -= 18;
-    checks.push({ level: 'warn', title: 'DrawCall 偏高', detail: `当前 ${optDC} 个独立网格（上限 ${maxDC}），建议开启 batch=true 按材质静态合批` });
+    checks.push({ level: 'warn', title: 'DrawCall 偏高', detail: `当前 ${optDC} 个独立网格${dcNote}（上限 ${maxDC}），建议开启 batch=true 按材质静态合批` });
   }
 
   // 3. 贴地原点检查（防止进 Unity/Godot 埋进地里）
@@ -177,20 +208,34 @@ export function lintGameAsset(asset) {
   }
 
   // 4. LOD 降面效率检查
-  const lodReduction = lod0Tris > 0 ? Math.round((1 - lod2Tris / lod0Tris) * 100) : 0;
+  const lodReduction = lod0Base > 0 ? Math.round((1 - lod2Tris / lod0Base) * 100) : 0;
   if (lodReduction >= 50) {
-    checks.push({ level: 'pass', title: '多级 LOD 链', detail: `LOD0→LOD2 降面 ${lodReduction}%（${lod0Tris}→${lod2Tris} 面）` });
+    checks.push({ level: 'pass', title: '多级 LOD 链', detail: `LOD0→LOD2 降面 ${lodReduction}%（${lod0Base}→${lod2Tris} 面）` });
   } else {
     score -= 8;
     checks.push({ level: 'warn', title: 'LOD 降面偏低', detail: `仅降低 ${lodReduction}%，远景优化空间有限` });
   }
 
-  // 5. 复合碰撞体检查
+  // 5. 碰撞体检查
   const colCount = asset.colliders?.length || 0;
   if (colCount > 1) {
-    checks.push({ level: 'pass', title: '精准复合碰撞体', detail: `已生成 ${colCount} 个独立 BoxCollider（支持门洞穿行/精准受击）` });
+    checks.push({ level: 'pass', title: '复合碰撞体', detail: `共 ${colCount} 个 BoxCollider（由脚本 collider() 声明）` });
+  } else if (colCount === 1) {
+    checks.push({ level: 'pass', title: '碰撞体', detail: '已声明 1 个 BoxCollider' });
   } else {
-    checks.push({ level: 'pass', title: '基础碰撞盒', detail: `已生成标准 AABB 包围碰撞盒` });
+    checks.push({ level: 'info', title: '仅整体包围盒', detail: '未声明 collider()，引擎包将使用整体 AABB，门洞/凹形结构不可穿行' });
+  }
+
+  // 6. 骨骼预算
+  const boneCount = asset.bones?.length || 0;
+  if (boneCount > preset.maxBones) {
+    score -= 6;
+    checks.push({ level: 'warn', title: '骨骼偏多', detail: `${boneCount} 根骨骼，超过 ${preset.label}建议 ${preset.maxBones} 根` });
+  }
+
+  // 7. 编译期自动修正提示（不扣分，但必须让使用者/Agent 看到）
+  for (const w of asset.warnings || []) {
+    checks.push({ level: 'info', title: '编译提示', detail: w });
   }
 
   const grade = score >= 92 ? 'S' : score >= 80 ? 'A' : score >= 65 ? 'B' : 'C';
@@ -203,116 +248,164 @@ export function lintGameAsset(asset) {
 }
 
 /**
- * 生成 Godot 4 标准 .tscn 场景文件（直接双击打开，自动挂载 GLB + 复合 CollisionShape3D + Marker3D 挂点）
+ * 生成 Godot 4 .tscn 场景：实例化 GLB + 按 body 类型挂物理体与 CollisionShape3D。
+ * - 挂点直接复用 GLB 内的 SOCKET_* 节点（已挂在对应骨骼/部件下，会跟随动画），不再在根节点重复创建
+ * - glTF 没有循环标记，带动画的资产附带内置脚本，在运行时把导入的动画设为循环
  */
 export function generateGodotTscn(asset, glbFilename) {
-  const colliders = (asset.colliders && asset.colliders.length > 0)
-    ? asset.colliders
-    : [{ name: 'main_bounds', center: asset.collider.center, size: asset.collider.size }];
+  const body = asset.bodyType || 'static';
+  const colliders = body === 'none'
+    ? []
+    : (asset.colliders && asset.colliders.length > 0)
+      ? asset.colliders
+      : [{ name: 'main_bounds', center: asset.collider.center, size: asset.collider.size }];
+  const hasAnim = (asset.animations || []).length > 0;
+  const rootName = safeNodeName(asset.name);
 
-  const subResLines = [];
+  const subRes = [];
+  if (hasAnim) {
+    const src = [
+      'extends Node3D',
+      '# MeshForge: glTF 2.0 没有循环标记，这里在运行时把导入的动画统一设为循环播放',
+      'func _ready() -> void:',
+      '\tfor ap in find_children("*", "AnimationPlayer", true, false):',
+      '\t\tfor anim_name in ap.get_animation_list():',
+      '\t\t\tap.get_animation(anim_name).loop_mode = Animation.LOOP_LINEAR',
+      '',
+    ].join('\n').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    subRes.push(`[sub_resource type="GDScript" id="GDScript_loop"]\nscript/source = "${src}"\n`);
+  }
+
   const colNodes = [];
-
   colliders.forEach((col, i) => {
     const id = `BoxShape3D_${i + 1}`;
-    const [sx, sy, sz] = col.size.map(v => Math.max(0.02, Number(v.toFixed(4))));
-    const [cx, cy, cz] = col.center.map(v => Number(v.toFixed(4)));
-    subResLines.push(`[sub_resource type="BoxShape3D" id="${id}"]\nsize = Vector3(${sx}, ${sy}, ${sz})\n`);
+    const [sx, sy, sz] = col.size.map(v => fmt(Math.max(0.02, v)));
+    const [cx, cy, cz] = col.center.map(fmt);
+    subRes.push(`[sub_resource type="BoxShape3D" id="${id}"]\nsize = Vector3(${sx}, ${sy}, ${sz})\n`);
     colNodes.push(
-      `[node name="Col_${col.name}" type="CollisionShape3D" parent="StaticBody3D"]\n` +
+      `[node name="Col_${safeNodeName(col.name)}" type="CollisionShape3D" parent="Body"]\n` +
       `transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, ${cx}, ${cy}, ${cz})\n` +
       `shape = SubResource("${id}")\n`
     );
   });
 
-  const socketNodes = asset.sockets.map((s) => {
-    const [x, y, z] = s.pos.map(v => Number(v.toFixed(4)));
-    return (
-      `[node name="SOCKET_${s.name}" type="Marker3D" parent="."]\n` +
-      `transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, ${x}, ${y}, ${z})\n`
-    );
-  });
-
-  return `[gd_scene load_steps=${colliders.length + 2} format=3]
-
-[ext_resource type="PackedScene" path="res://${glbFilename}" id="1_mesh"]
-
-${subResLines.join('\n')}
-[node name="${asset.name}" type="Node3D"]
-
-[node name="VisualModel" parent="." instance=ExtResource("1_mesh")]
-
-[node name="StaticBody3D" type="StaticBody3D" parent="."]
-
-${colNodes.join('\n')}
-${socketNodes.join('\n')}
-`;
+  const bodyClass = { static: 'StaticBody3D', rigid: 'RigidBody3D', area: 'Area3D', character: 'CharacterBody3D' }[body];
+  const lines = [
+    `[gd_scene load_steps=${subRes.length + 2} format=3]`,
+    '',
+    `[ext_resource type="PackedScene" path="res://${safeFileName(glbFilename)}" id="1_mesh"]`,
+    '',
+    ...subRes,
+    `[node name="${rootName}" type="Node3D"]`,
+    hasAnim ? 'script = SubResource("GDScript_loop")\n' : '',
+    '[node name="VisualModel" parent="." instance=ExtResource("1_mesh")]',
+    '',
+  ];
+  if (bodyClass) {
+    lines.push(`[node name="Body" type="${bodyClass}" parent="."]`, '', ...colNodes);
+  }
+  return lines.join('\n') + '\n';
 }
 
 /**
- * 生成 Unity Editor C# 一键预制体组装器（自动建 Prefab + 挂复合 BoxCollider + 建挂点空物体）
+ * 生成 Unity Editor C# 一键预制体组装器。
+ * - 需要先安装 glTF 导入器（推荐 com.unity.cloud.gltfast，或 UnityGLTF）：Unity 本身不能导入 .glb
+ * - glTF 右手系 → Unity 左手系：两种导入器都会对 X 取反，碰撞体中心同步取反
+ * - 挂点复用 GLB 内的 SOCKET_* 节点（会跟随骨骼动画），这里只做存在性校验
  */
 export function generateUnityPrefabScript(asset, glbFilename) {
   const safeClass = ('MeshForge_' + asset.name).replace(/[^a-zA-Z0-9_]/g, '_');
+  const body = asset.bodyType || 'static';
   const colliders = (asset.colliders && asset.colliders.length > 0)
     ? asset.colliders
     : [{ name: 'main_bounds', center: asset.collider.center, size: asset.collider.size }];
+  const v3 = (x, y, z) => `new Vector3(${fmt(x)}f, ${fmt(y)}f, ${fmt(z)}f)`;
+  const glbPath = `Assets/${safeFileName(glbFilename)}`;
+  const prefabPath = `Assets/${safeFileName(asset.name)}.prefab`;
 
-  const colCode = colliders.map((c) => {
-    const [cx, cy, cz] = c.center.map(v => `${v.toFixed(4)}f`);
-    const [sx, sy, sz] = c.size.map(v => `${Math.max(0.02, v).toFixed(4)}f`);
-    return `        {
-            var col = root.AddComponent<BoxCollider>();
-            col.center = new Vector3(${cx}, ${cy}, ${cz});
-            col.size = new Vector3(${sx}, ${sy}, ${sz});
-        }`;
-  }).join('\n');
+  let bodyCode;
+  if (body === 'none') {
+    bodyCode = '        // body="none"：只要模型，不挂物理组件';
+  } else if (body === 'character') {
+    const c = colliders[0];
+    const height = Math.max(0.1, c.size[1]);
+    const radius = Math.min(height * 0.5, Math.max(0.05, Math.max(c.size[0], c.size[2]) * 0.5));
+    bodyCode = [
+      `        // body="character"：用 CharacterController 包住 "${String(c.name).replace(/[^A-Za-z0-9_]/g, '_')}"`,
+      '        var cc = root.AddComponent<CharacterController>();',
+      `        cc.center = ${v3(-c.center[0], c.center[1], c.center[2])};`,
+      `        cc.height = ${fmt(height)}f;`,
+      `        cc.radius = ${fmt(radius)}f;`,
+    ].join('\n');
+  } else {
+    const boxes = colliders.map((c) => [
+      '        {',
+      '            var col = root.AddComponent<BoxCollider>();',
+      `            col.center = ${v3(-c.center[0], c.center[1], c.center[2])};`,
+      `            col.size = ${v3(Math.max(0.02, c.size[0]), Math.max(0.02, c.size[1]), Math.max(0.02, c.size[2]))};`,
+      body === 'area' ? '            col.isTrigger = true;' : '',
+      '        }',
+    ].filter(Boolean).join('\n')).join('\n');
+    const extra = body === 'rigid'
+      ? '        root.AddComponent<Rigidbody>();'
+      : body === 'static'
+        ? '        root.isStatic = true;'
+        : '';
+    bodyCode = `        // body="${body}"：共 ${colliders.length} 个 BoxCollider（中心 X 已按 glTF→Unity 取反）\n${boxes}${extra ? '\n' + extra : ''}`;
+  }
 
-  const sockCode = asset.sockets.map((s) => {
-    const [x, y, z] = s.pos.map(v => `${v.toFixed(4)}f`);
-    return `        CreateSocket(root.transform, "SOCKET_${s.name}", new Vector3(${x}, ${y}, ${z}));`;
-  }).join('\n');
+  const sockCode = asset.sockets.length
+    ? asset.sockets.map((s) => `        VerifySocket(visual.transform, ${csVerbatim('SOCKET_' + s.name)});`).join('\n')
+    : '        // 无挂点';
 
-  return `// 由 MeshForge AI 游戏建模引擎自动生成 — 放入 Unity 项目 Assets/Editor/ 目录即可使用
+  return `// 由 MeshForge 自动生成 — 放入 Unity 项目 Assets/Editor/ 目录即可使用
+// 前置条件：已安装 glTF 导入器（推荐 com.unity.cloud.gltfast，或 UnityGLTF），并已把 ${safeFileName(glbFilename)} 放进 Assets/
 #if UNITY_EDITOR
 using UnityEngine;
 using UnityEditor;
 
 public static class ${safeClass}_Builder
 {
-    [MenuItem("MeshForge/一键组装 Prefab/${asset.name}")]
+    [MenuItem(${csVerbatim('MeshForge/一键组装 Prefab/' + asset.name)})]
     public static void BuildPrefab()
     {
-        string glbPath = "Assets/${glbFilename}";
+        string glbPath = ${csVerbatim(glbPath)};
         var modelPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(glbPath);
         if (modelPrefab == null)
         {
-            Debug.LogError("[MeshForge] 请先将 ${glbFilename} 放到 Unity 的 Assets/ 目录下！");
+            Debug.LogError("[MeshForge] 找不到 " + glbPath + "：请把 GLB 放进 Assets/，并安装 glTF 导入器（com.unity.cloud.gltfast 或 UnityGLTF）。");
             return;
         }
 
-        var root = new GameObject("${asset.name}");
+        var root = new GameObject(${csVerbatim(asset.name)});
         var visual = (GameObject)PrefabUtility.InstantiatePrefab(modelPrefab);
         visual.transform.SetParent(root.transform, false);
 
-        // 自动挂载精准复合碰撞体（共 ${colliders.length} 个，门洞可穿行）
-${colCode}
+${bodyCode}
 
-        // 自动校验引擎标准挂点
-${sockCode || '        // 无额外挂点'}
+        // 挂点已随 GLB 导入，并挂在对应骨骼/部件下（会跟随动画），这里只校验是否存在
+${sockCode}
 
-        string outPath = "Assets/${asset.name}.prefab";
+        string outPath = ${csVerbatim(prefabPath)};
         PrefabUtility.SaveAsPrefabAsset(root, outPath);
         Object.DestroyImmediate(root);
         Debug.Log("[MeshForge] Prefab 已生成: " + outPath);
     }
 
-    private static void CreateSocket(Transform parent, string name, Vector3 pos)
+    private static void VerifySocket(Transform root, string name)
     {
-        if (parent.Find(name) != null) return;
-        var go = new GameObject(name);
-        go.transform.SetParent(parent, false);
-        go.transform.localPosition = pos;
+        if (FindDeep(root, name) == null) Debug.LogWarning("[MeshForge] 未在导入的模型中找到挂点 " + name);
+    }
+
+    private static Transform FindDeep(Transform t, string name)
+    {
+        if (t.name == name) return t;
+        foreach (Transform c in t)
+        {
+            var r = FindDeep(c, name);
+            if (r != null) return r;
+        }
+        return null;
     }
 }
 #endif

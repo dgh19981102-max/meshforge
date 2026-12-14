@@ -1,6 +1,6 @@
 # 风格化低模勇者骑士 — MeshForge v2 独游角色 Demo
 # 展示：完整人形骨骼层级、默认二次元赛璐珞描边、自动贴地 Y=0、
-#       4 套独立游戏状态机动画（idle 待机 / walk 跑步 / attack 挥剑 / guard 举盾）
+#       4 个动画片段（idle 待机 / walk 跑步 / attack 挥剑 / guard 举盾）
 asset("indie_knight_hero", tex=128, lods=[1.0, 0.55, 0.30], style="cel_anime", ground=true, platform="mobile")
 
 # 1. 标准人形游戏骨骼层级（导进 Unity/Godot 自动保留完整节点骨架）
@@ -61,7 +61,7 @@ boot_L     = box(0.20, 0.16, 0.28, 0.03)  | move(0, -0.50, 0.04) | mat("brushed_
 leg_mesh_R = box(0.18, 0.44, 0.19, 0.035) | move(0, -0.26, 0) | mat("gunmetal") | parent("leg_R")
 boot_R     = box(0.20, 0.16, 0.28, 0.03)  | move(0, -0.50, 0.04) | mat("brushed_steel") | parent("leg_R")
 
-# 8. 4 套完整游戏状态机动画（导进引擎直接绑定 Animator / AnimationPlayer）
+# 8. 4 个动画片段（刚体层级关键帧，导进引擎后由 Animation / AnimationPlayer 播放；状态机需在引擎内自行搭建）
 # [Clip 1] idle：待机呼吸
 anim("idle", target="pelvis",     prop="pos_y", amp=0.025, period=2.2)
 anim("idle", target="torso",      prop="rot_x", amp=2.5,   period=2.2)
@@ -92,8 +92,8 @@ anim("guard", target="shoulder_L", prop="rot_y", amp=3.0,   period=1.8, offset=5
 anim("guard", target="shoulder_L", prop="rot_x", amp=2.0,   period=1.8, offset=-28)
 anim("guard", target="shoulder_R", prop="rot_x", amp=3.0,   period=1.8, offset=-35)
 
-# 9. 角色主碰撞体与战斗挂点
+# 9. 角色主碰撞体与战斗挂点（带 parent 的挂点 pos 是相对该骨骼的局部坐标，会跟随挥剑/举盾动画）
 collider("character_capsule", center=[0, 0.78, 0], size=[0.66, 1.56, 0.56])
 socket("head_ui",    [0, 1.75, 0])
-socket("weapon_tip", [0.04, 0.92, 1.05], parent="shoulder_R")
-socket("shield_fx",  [-0.22, 0.78, 0.35], parent="shoulder_L")
+socket("weapon_tip", [0.04, 0.07, 1.18], parent="shoulder_R")
+socket("shield_fx",  [-0.18, -0.22, 0.34], parent="shoulder_L")

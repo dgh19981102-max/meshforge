@@ -53,8 +53,8 @@ anim("idle", target="arm_L", prop="rot_x", amp=12, period=2.6, phase=0.0)
 anim("idle", target="arm_R", prop="rot_x", amp=12, period=2.6, phase=3.14)
 anim("idle", target="halo_hub", prop="rot_z", amp=360, period=5.0)
 
-# 8. 游戏战斗挂点
-socket("muzzle_L", [-0.48, 0.14, 0.68], parent="arm_L")
-socket("muzzle_R", [0.48, 0.14, 0.68], parent="arm_R")
+# 8. 游戏战斗挂点（pos 是相对 parent 骨骼的局部坐标，会跟随炮臂俯仰动画）
+socket("muzzle_L", [0, 0, 0.68], parent="arm_L")
+socket("muzzle_R", [0, 0, 0.68], parent="arm_R")
 socket("thruster_fx", [0, -0.68, 0], parent="chassis")
 socket("hit_center", [0, 0.12, 0], parent="chassis")

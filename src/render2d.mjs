@@ -2,6 +2,7 @@
 // 几十毫秒在纯内存输出带 Z-Buffer 光照、线框、挂点十字标、碰撞盒的四视图 PNG
 import { sub3, add3, cross3, dot3, norm3, clamp } from './math.mjs';
 import { MATERIAL_PRESETS, encodePNG } from './pbr.mjs';
+import { buildRestTransforms } from './scene.mjs';
 
 function makeCamera(eye, target, up = [0, 1, 0]) {
   const fwd = norm3(sub3(target, eye));
@@ -87,19 +88,8 @@ function renderViewport(rgba, fullW, fullH, vx, vy, vw, vh, asset, viewCfg) {
     return [vw * 0.5 + cx * orthoScale, vh * 0.5 - cy * orthoScale, cz];
   };
 
-  // 计算每个部件的世界偏移（支持简单骨骼层级累加）
-  const boneMap = new Map(asset.bones.map(bn => [bn.name, bn]));
-  const getWorldOffset = (parentName) => {
-    let ox = 0, oy = 0, oz = 0;
-    let cur = parentName;
-    let guard = 0;
-    while (cur && boneMap.has(cur) && guard++ < 16) {
-      const bn = boneMap.get(cur);
-      ox += bn.pos[0]; oy += bn.pos[1]; oz += bn.pos[2];
-      cur = bn.parent;
-    }
-    return [ox, oy, oz];
-  };
+  // 层级世界变换（含骨骼静止旋转），与 GLB 导出完全一致
+  const xf = buildRestTransforms(asset);
 
   const lodIdx = viewCfg.lodIndex ?? 0;
 
@@ -107,12 +97,7 @@ function renderViewport(rgba, fullW, fullH, vx, vy, vw, vh, asset, viewCfg) {
     const mesh = part.lodMeshes[Math.min(lodIdx, part.lodMeshes.length - 1)];
     if (!mesh) continue;
     const preset = MATERIAL_PRESETS[mesh.material] || MATERIAL_PRESETS.gunmetal;
-    const wOff = getWorldOffset(part.parent);
-    const ox = part.pivot[0] + wOff[0];
-    const oy = part.pivot[1] + wOff[1];
-    const oz = part.pivot[2] + wOff[2];
-
-    const worldPos = mesh.positions.map(p => [p[0] + ox, p[1] + oy, p[2] + oz]);
+    const worldPos = mesh.positions.map(p => xf.apply(part.name, p));
     const projPos = worldPos.map(project);
 
     for (let t = 0; t < mesh.triangleCount; t++) {
@@ -128,12 +113,10 @@ function renderViewport(rgba, fullW, fullH, vx, vy, vw, vh, asset, viewCfg) {
       const wp0 = worldPos[i0], wp1 = worldPos[i1], wp2 = worldPos[i2];
       let fn = norm3(cross3(sub3(wp1, wp0), sub3(wp2, wp0)));
       const viewDir = norm3(sub3(cam.eye, wp0));
-      // 卡通描边网格需剔除背向面（外侧绕序已翻转，仅绘制朝向相机的内翻外扩边）
-      if (part.isOutline) {
-        if (dot3(fn, viewDir) <= 0) continue;
-      } else if (dot3(fn, viewDir) < 0) {
-        fn = [-fn[0], -fn[1], -fn[2]];
-      }
+      // 与 glTF doubleSided=false 的引擎行为保持一致：统一背面剔除。
+      // 质检图必须暴露绕序翻转（内外翻面），绝不能把背面法线翻过来照样画。
+      // 描边网格绕序已翻转，同样的剔除规则即可只留下外扩轮廓。
+      if (dot3(fn, viewDir) <= 0) continue;
 
       const ndl = Math.max(0, dot3(fn, lightDir));
       const rim = Math.pow(1 - Math.max(0, dot3(fn, viewDir)), 2.5) * 0.35;
@@ -192,7 +175,7 @@ function renderViewport(rgba, fullW, fullH, vx, vy, vw, vh, asset, viewCfg) {
   // 绘制挂点 Socket 绿色菱形十字标
   if (viewCfg.showSockets) {
     for (const s of asset.sockets) {
-      const p = project(s.pos);
+      const p = project(xf.apply(s.parent, s.pos));
       const sx = vx + p[0], sy = vy + p[1];
       drawLine(rgba, fullW, fullH, sx - 6, sy, sx + 6, sy, [60, 255, 140]);
       drawLine(rgba, fullW, fullH, sx, sy - 6, sx, sy + 6, [60, 255, 140]);

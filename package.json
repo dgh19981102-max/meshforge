@@ -1,7 +1,7 @@
 {
   "name": "meshforge-ai",
   "version": "3.0.0",
-  "description": "Zero-dependency, ultra-lightweight (~45MB RAM) AI-native 3D game asset engine for indie developers & LLMs (Subdiv, 3D Sweep, CSG, Curvature AO, LOD, Compound Colliders, Animation State Machine, MCP, Godot/Unity Export).",
+  "description": "Zero-runtime-dependency procedural 3D game asset generator for indie developers & LLM agents (strict GamePipe DSL, Loop subdivision, 3D sweep, watertight CSG, procedural PBR, LOD, compound colliders, rigid hierarchical animation clips, MCP server, glTF 2.0 / Godot 4 / Unity export).",
   "type": "module",
   "bin": {
     "meshforge": "./bin/meshforge.mjs"
@@ -9,7 +9,13 @@
   "scripts": {
     "studio": "node bin/meshforge.mjs studio",
     "bench": "node bin/meshforge.mjs bench",
-    "mcp": "node bin/meshforge.mjs mcp"
+    "mcp": "node bin/meshforge.mjs mcp",
+    "test": "node --test tests/",
+    "validate": "node scripts/validate-glb.mjs",
+    "pages": "node scripts/build-pages.mjs"
+  },
+  "devDependencies": {
+    "gltf-validator": "2.0.0-dev.3.10"
   },
   "keywords": [
     "3d",

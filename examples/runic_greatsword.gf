@@ -1,6 +1,6 @@
 # 符文重剑 — MeshForge GamePipe 资产脚本
 # 展示：异形剑刃倒角、大马士革钢+青铜+发光符文组合、旋转能量配重环动画、刀光挂点
-asset("runic_greatsword", tex=128, lods=[1.0, 0.50, 0.25])
+asset("runic_greatsword", tex=128, lods=[1.0, 0.50, 0.25], body="rigid")
 
 # 1. 大马士革钢宽刃剑身（前窄后宽 + 菱形锋利倒角）
 blade_main = extrude([

@@ -9,15 +9,27 @@ import { renderQuadViewPNG } from '../src/render2d.mjs';
 import { startMcpServer } from '../src/mcp.mjs';
 import { startStudioServer } from '../src/studio.mjs';
 import { generateGodotTscn, generateUnityPrefabScript } from '../src/indie.mjs';
+import { VERSION } from '../src/version.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const EXAMPLES_DIR = path.join(ROOT, 'examples');
 const OUTPUT_DIR = path.join(ROOT, 'output');
 
+// 输出路径安全：文件名只允许安全字符，且解析后必须仍在输出目录内（防止 asset("../../x") 路径穿越）
+function safeOutPath(outDir, fileName) {
+  const clean = path.basename(String(fileName)).replace(/[^A-Za-z0-9_.-]/g, '_');
+  const root = path.resolve(outDir);
+  const full = path.resolve(root, clean);
+  if (path.relative(root, full).startsWith('..') || path.isAbsolute(path.relative(root, full))) {
+    throw new Error(`拒绝写入输出目录之外的路径: ${fileName}`);
+  }
+  return full;
+}
+
 function printHelp() {
   console.log(`
-⚡ MeshForge v1.0 — AI 原生轻量游戏建模引擎（零依赖 · 毫秒出模 · 内存 < 60MB）
+⚡ MeshForge v${VERSION} — 面向 AI 与独立游戏的零依赖程序化 3D 资产生成器
 
 用法:
   node bin/meshforge.mjs build <script.gf> [--out-dir output] [--all-lods] [--no-png]
@@ -44,21 +56,22 @@ function buildOne(filePath, outDir, opts = {}) {
   const glb0 = exportGLB(asset, { lodIndex: 0 });
   const glbMs = Number((performance.now() - tGlb0).toFixed(2));
 
-  const baseName = asset.name || path.basename(filePath, '.gf');
-  const glbPath = path.join(outDir, `${baseName}.glb`);
+  const baseName = (asset.name || path.basename(filePath, '.gf')).replace(/[^A-Za-z0-9_-]/g, '_');
+  const glbPath = safeOutPath(outDir, `${baseName}.glb`);
   fs.writeFileSync(glbPath, glb0);
 
   // 独游直通包：自动生成 Godot 4 (.tscn) 与 Unity Editor (.cs) 预制体组装器
-  const godotPath = path.join(outDir, `${baseName}.tscn`);
-  const unityPath = path.join(outDir, `${baseName}_UnityPrefabBuilder.cs`);
+  const godotPath = safeOutPath(outDir, `${baseName}.tscn`);
+  const unityPath = safeOutPath(outDir, `${baseName}_UnityPrefabBuilder.cs`);
   fs.writeFileSync(godotPath, generateGodotTscn(asset, `${baseName}.glb`));
   fs.writeFileSync(unityPath, generateUnityPrefabScript(asset, `${baseName}.glb`));
 
   const extraLods = [];
   if (opts.allLods) {
     for (let i = 1; i < asset.lodRatios.length; i++) {
-      const buf = exportGLB(asset, { lodIndex: i, embedTextures: false });
-      const p = path.join(outDir, `${baseName}_LOD${i}.glb`);
+      // LOD 文件同样内嵌贴图：纯因子材质会在 LOD 切换时产生明显的亮度/细节跳变
+      const buf = exportGLB(asset, { lodIndex: i });
+      const p = safeOutPath(outDir, `${baseName}_LOD${i}.glb`);
       fs.writeFileSync(p, buf);
       extraLods.push({ lod: i, path: p, bytes: buf.length });
     }
@@ -70,7 +83,7 @@ function buildOne(filePath, outDir, opts = {}) {
     const tPng0 = performance.now();
     const png = renderQuadViewPNG(asset, 960, 720);
     pngMs = Number((performance.now() - tPng0).toFixed(2));
-    pngPath = path.join(outDir, `${baseName}_quadview.png`);
+    pngPath = safeOutPath(outDir, `${baseName}_quadview.png`);
     fs.writeFileSync(pngPath, png);
   }
 
@@ -109,6 +122,7 @@ if (cmd === 'mcp') {
   console.log(`  部件=${res.asset.stats.partCount}, 材质=${res.asset.stats.materialCount}, 挂点=${res.asset.stats.socketCount}, 骨骼=${res.asset.stats.boneCount}, 动画=${res.asset.stats.animationCount}`);
   console.log(`  耗时: 几何编译 ${res.asset.stats.compileMs}ms | GLB+PBR打包 ${res.glbMs}ms | 零GPU四视图 ${res.pngMs}ms | 总计 ${res.totalMs}ms`);
   console.log(`  峰值运存 (RSS): ${res.rssMB} MB`);
+  for (const w of res.asset.warnings) console.log(`  ⚠ ${w}`);
 } else if (cmd === 'bench') {
   const files = fs.readdirSync(EXAMPLES_DIR).filter(f => f.endsWith('.gf')).sort();
   console.log('=== ⚡ MeshForge 游戏资产全管线基准实测 ===\n');
@@ -123,6 +137,8 @@ if (cmd === 'mcp') {
       'DrawCall(合批)': st.drawCallsBeforeBatch !== st.drawCallsAfterBatch
         ? `${st.drawCallsBeforeBatch}->${st.drawCallsAfterBatch}(-${st.drawCallSavedPct}%)`
         : `${st.drawCallsAfterBatch}`,
+      '导出网格(含描边)': st.drawCallsExported,
+      '导出面数(含描边)': st.trianglesExported,
       碰撞盒: st.colliderCount,
       动作轨道: st.animationClips.length ? st.animationClips.join('/') : '-',
       'GLB(KB)': Number((res.glbBytes / 1024).toFixed(1)),
@@ -137,8 +153,8 @@ if (cmd === 'mcp') {
     ...fs.readdirSync(path.join(ROOT, 'src')).map(f => path.join(ROOT, 'src', f)),
   ];
   const totalCodeKB = (srcFiles.reduce((s, f) => s + fs.statSync(f).size, 0) / 1024).toFixed(1);
-  console.log(`\n📦 引擎核心总代码体积: ${totalCodeKB} KB（0 外部依赖）`);
-  console.log(`🧠 进程最终常驻内存 (RSS): ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB（vs Headless Blender ~950+ MB）`);
+  console.log(`\n📦 引擎核心总代码体积: ${totalCodeKB} KB（0 个运行时 npm 依赖，需 Node.js 20+）`);
+  console.log(`🧠 进程最终常驻内存 (RSS): ${(process.memoryUsage().rss / 1024 / 1024).toFixed(1)} MB`);
   console.log(`📁 全部成品已输出至: ${OUTPUT_DIR}`);
 } else {
   console.error(`未知命令: ${cmd}`);

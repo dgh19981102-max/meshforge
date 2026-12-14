@@ -1,7 +1,7 @@
 # 次世代流线科幻头盔 — MeshForge v3 精细化曲面旗舰示范
 # 展示：Loop平滑细分曲面(smooth_subdiv)、多段真圆角盒(rbox)、3D样条弯曲呼吸软管(sweep)、
 #       自动曲率边缘磨损与缝隙AO烘焙(COLOR_0)、静态合批降DrawCall
-asset("cyber_helmet_hd", tex=128, lods=[1.0, 0.48, 0.24], style="pbr_standard", ground=true, batch=true, platform="pc_indie")
+asset("cyber_helmet_hd", tex=128, lods=[1.0, 0.48, 0.24], style="pbr_standard", ground=true, batch=true, platform="pc_indie", body="rigid")
 
 # 1. 流线型主盔穹顶（多段圆角坯体 + Loop 二级平滑细分，丝滑无棱角）
 helmet_dome = rbox(0.56, 0.50, 0.64, 0.16, 2) | taper("y", 0.86) | smooth_subdiv(1) | move(0, 0.34, -0.02) | mat("mech_white")

@@ -1,6 +1,6 @@
 # 赛博脉冲步枪 — MeshForge GamePipe 资产脚本
 # 展示：轮廓拉伸倒角、旋转成型枪管、战术导轨阵列、镜像散热片、PBR多材质、自动静态合批、LOD、引擎挂点
-asset("cyber_pulse_rifle", tex=128, lods=[1.0, 0.50, 0.25], batch=true, platform="pc_indie")
+asset("cyber_pulse_rifle", tex=128, lods=[1.0, 0.50, 0.25], batch=true, platform="pc_indie", body="rigid")
 
 # 1. 主机匣（2D 侧影轮廓拉伸 + 硬表面斜角倒角）
 receiver_main = extrude([

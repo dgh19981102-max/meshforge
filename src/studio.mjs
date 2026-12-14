@@ -1,5 +1,5 @@
 // MeshForge Studio v2（独游制作人专享版）：
-// 零外网依赖 WebGL2 PBR + 二次元赛璐珞描边 + 动画状态机切播 + 精准复合碰撞体 + DrawCall 合批对比 + 性能红绿灯 + Godot/Unity 导出
+// 零外网依赖 WebGL2 PBR + 二次元赛璐珞描边 + 多动画片段切播 + 复合碰撞体 + DrawCall 合批对比 + 性能红绿灯 + Godot/Unity 导出
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +7,13 @@ import { compileGamePipe } from './dsl.mjs';
 import { exportGLB } from './glb.mjs';
 import { MATERIAL_PRESETS } from './pbr.mjs';
 import { ART_STYLES, generateGodotTscn, generateUnityPrefabScript } from './indie.mjs';
+import { buildRestTransforms } from './scene.mjs';
+
+// 挂点是相对父节点的局部坐标，预览时换算为静止姿态世界坐标
+export function socketsWithWorldPos(asset) {
+  const xf = buildRestTransforms(asset);
+  return asset.sockets.map(s => ({ ...s, worldPos: xf.apply(s.parent, s.pos) }));
+}
 
 function buildViewportPayload(asset) {
   const parts = asset.parts.map((part) => {
@@ -44,7 +51,7 @@ function buildViewportPayload(asset) {
     lint: asset.lint,
     collider: asset.collider,
     colliders: asset.colliders && asset.colliders.length > 0 ? asset.colliders : [asset.collider],
-    sockets: asset.sockets,
+    sockets: socketsWithWorldPos(asset),
     bones: asset.bones,
     animations: asset.animations,
     parts,
@@ -188,7 +195,7 @@ function getStudioHTML(examplesList) {
     <div class="lint-card" id="lintCard">体检中...</div>
 
     <div class="anim-bar" id="animBar">
-      <span style="color:#94a3b8">🎬 状态机动作：</span>
+      <span style="color:#94a3b8">🎬 动画片段：</span>
       <div id="clipButtons" style="display:flex;gap:5px;"></div>
     </div>
 
@@ -211,7 +218,7 @@ function getStudioHTML(examplesList) {
 
   <div class="editor-pane">
     <div class="pane-head">
-      <span>GamePipe v2 脚本（支持 cut() 布尔 / noise() / 复合碰撞 / 状态机）</span>
+      <span>GamePipe v2 脚本（支持 cut() 布尔 / noise() / 复合碰撞 / 多片段动画）</span>
       <span id="partSummary"></span>
     </div>
     <textarea id="codeEditor" spellcheck="false"></textarea>
@@ -478,7 +485,7 @@ function buildCompoundColliders(cols) {
 function buildSocketCrosses(sockets, size) {
   const v = [], s = Math.max(0.06, size * 0.045);
   for (const sk of sockets) {
-    const [x,y,z] = sk.pos;
+    const [x,y,z] = sk.worldPos || sk.pos;
     v.push(x-s,y,z, x+s,y,z, x,y-s,z, x,y+s,z, x,y,z-s, x,y,z+s);
   }
   return createLineBuffer(v);
@@ -535,7 +542,7 @@ function uploadScene(data, resetCam = false) {
   gpuColliderLines = buildCompoundColliders(data.colliders);
   gpuSocketLines = buildSocketCrosses(data.sockets, maxDim);
 
-  // 渲染动画状态机切播条
+  // 渲染动画片段切播条
   const clips = data.stats.animationClips || [];
   const bar = document.getElementById('animBar');
   const box = document.getElementById('clipButtons');
@@ -661,13 +668,10 @@ function renderFrame(nowMs) {
       const model = p.parent ? mat4Mul(getBoneMat(p.parent), local) : local;
 
       // 描边网格仅渲染正向（因为其绕序已翻转，正面剔除/背面剔除可精确形成外轮廓黑边！）
-      if (p.isOutline) {
-        if (renderMode !== 0) continue;
-        gl.enable(gl.CULL_FACE);
-        gl.cullFace(gl.BACK);
-      } else {
-        gl.disable(gl.CULL_FACE);
-      }
+      // 与引擎（glTF doubleSided=false）一致：所有实体统一背面剔除，翻面问题在预览里立即可见
+      if (p.isOutline && renderMode !== 0) continue;
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
 
       gl.uniformMatrix4fv(loc.uModel, false, model);
       gl.uniform3fv(loc.uBaseColor, p.matProps.baseColor);
@@ -817,7 +821,7 @@ export function startStudioServer(examplesDir, port = 7860) {
     'cyber_helmet_hd.gf': '🪖 次世代流线科幻头盔（v3细分曲面 + 3D弯曲软管 + 曲率AO）',
     'arcane_dragon_staff.gf': '🐉 盘绕魔龙奥术法杖（v3 3D样条双龙角 + 悬浮结晶动画）',
     'dungeon_gatehouse.gf': '🏰 地牢城门套件（真CSG挖洞 + 合批 + 可穿行碰撞体）',
-    'indie_knight.gf': '🛡️ 卡通描边勇者骑士（4套状态机动作 + 骨骼）',
+    'indie_knight.gf': '🛡️ 卡通描边勇者骑士（4 个动画片段 + 刚体骨骼层级）',
     'cyber_rifle.gf': '🔫 赛博脉冲步枪（硬表面 + 合批 + 武器挂点）',
     'mech_drone.gf': '🤖 科幻机甲哨兵（骨骼层级 + 悬浮动画）',
     'runic_greatsword.gf': '⚔️ 符文重剑（轮廓拉伸倒角 + 刀光挂点）',
@@ -840,9 +844,28 @@ export function startStudioServer(examplesDir, port = 7860) {
     }
 
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
+      // 只接受同源请求：防止任意网页向本机 Studio 发重负载编译请求（CSRF / CPU DoS）
+      const origin = req.headers.origin;
+      const allowedOrigins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
+      if (origin && !allowedOrigins.includes(origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify({ error: '跨域请求被拒绝' }));
+      }
+      const MAX_BODY = 1024 * 1024;
       let body = '';
-      req.on('data', chunk => body += chunk);
+      let tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        body += chunk;
+        if (body.length > MAX_BODY) {
+          tooLarge = true;
+          res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: '请求体超过 1MB 上限' }));
+          req.destroy();
+        }
+      });
       req.on('end', () => {
+        if (tooLarge) return;
         try {
           const { code, overrides = {} } = JSON.parse(body);
           const asset = compileGamePipe(code, overrides);
